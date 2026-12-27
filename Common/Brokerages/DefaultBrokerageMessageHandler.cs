@@ -159,10 +159,7 @@ namespace QuantConnect.Brokerages
                     _connected = true;
                     Log.Trace(Messages.DefaultBrokerageMessageHandler.Reconnected);
 
-                    if (_cancellationTokenSource != null && !_cancellationTokenSource.IsCancellationRequested)
-                    {
-                        _cancellationTokenSource.Cancel();
-                    }
+                    CancelCheckReconnected();
                     break;
 
                 case BrokerageMessageType.ActionRequired:
@@ -189,19 +186,20 @@ namespace QuantConnect.Brokerages
 
         private void StartCheckReconnected(TimeSpan delay, BrokerageMessageEvent message)
         {
+            CancelCheckReconnected();
+            _cancellationTokenSource = new CancellationTokenSource();
+
+            // each check keeps its own token, so that one canceled by a reconnection can't act on a later disconnection
+            var cancellationToken = _cancellationTokenSource.Token;
+            Task.Delay(delay, cancellationToken)
+                .ContinueWith(_ => CheckReconnected(message), cancellationToken, TaskContinuationOptions.None, TaskScheduler.Default);
+        }
+
+        private void CancelCheckReconnected()
+        {
+            _cancellationTokenSource?.Cancel();
             _cancellationTokenSource.DisposeSafely();
-            _cancellationTokenSource = new CancellationTokenSource(delay);
-
-            Task.Run(() =>
-            {
-                while (!_cancellationTokenSource.IsCancellationRequested)
-                {
-                    Thread.Sleep(TimeSpan.FromMinutes(1));
-                }
-
-                CheckReconnected(message);
-
-            }, _cancellationTokenSource.Token);
+            _cancellationTokenSource = null;
         }
 
         private void CheckReconnected(BrokerageMessageEvent message)

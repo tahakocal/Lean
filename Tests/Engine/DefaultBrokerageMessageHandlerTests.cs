@@ -83,5 +83,50 @@ namespace QuantConnect.Tests.Engine
 
             results.Exit();
         }
+
+        [Test]
+        public void SetsRunTimeErrorWhenStillDisconnectedAfterTheDelay()
+        {
+            var algorithm = GetAlgorithmWithOpenMarket();
+            var handler = new DefaultBrokerageMessageHandler(algorithm, TimeSpan.FromMilliseconds(100));
+
+            handler.HandleMessage(BrokerageMessageEvent.Disconnected("Disconnection!"));
+
+            Assert.IsTrue(SpinWait.SpinUntil(() => algorithm.RunTimeError != null, TimeSpan.FromSeconds(10)));
+        }
+
+        [Test]
+        public void ReconnectionEndsTheCheckOfTheEarlierDisconnection()
+        {
+            var algorithm = GetAlgorithmWithOpenMarket();
+            var handler = new DefaultBrokerageMessageHandler(algorithm, TimeSpan.FromSeconds(1));
+
+            handler.HandleMessage(BrokerageMessageEvent.Disconnected("Disconnection!"));
+            handler.HandleMessage(BrokerageMessageEvent.Reconnected("Reconnected!"));
+
+            // the second disconnection isn't checked until the next market open
+            SetMarketHours(algorithm, Enumerable.Empty<MarketHoursSegment>());
+            handler.HandleMessage(BrokerageMessageEvent.Disconnected("Disconnection!"));
+
+            Thread.Sleep(TimeSpan.FromSeconds(2));
+
+            Assert.IsNull(algorithm.RunTimeError);
+        }
+
+        private static AlgorithmStub GetAlgorithmWithOpenMarket()
+        {
+            var algorithm = new AlgorithmStub();
+            algorithm.SubscriptionManager.SetDataManager(new DataManagerStub(algorithm));
+            algorithm.AddSecurities(equities: new List<string> { "SPY" });
+            algorithm.SetDateTime(DateTime.UtcNow);
+            SetMarketHours(algorithm, new[] { new MarketHoursSegment(MarketHoursState.Market, TimeSpan.Zero, Time.OneDay) });
+            return algorithm;
+        }
+
+        private static void SetMarketHours(AlgorithmStub algorithm, IEnumerable<MarketHoursSegment> marketHours)
+        {
+            var today = algorithm.UtcTime.ConvertFromUtc(TimeZones.NewYork).DayOfWeek;
+            algorithm.Securities[Symbols.SPY].Exchange.SetMarketHours(marketHours, today);
+        }
     }
 }
